@@ -1,0 +1,113 @@
+connect the databse
+use database command 
+desc and see the tables of the database
+
+
+create user defined variables
+
+commands:
+ORDER BY user_id, streak_created
+SET @streak_count = 0;
+SET @prev_user_id = NULL;
+SET @prev_streak_active = NULL;
+
+
+
+CASE
+  WHEN user_id = @prev_user_id 
+       AND streak_active = 1 
+       AND @prev_streak_active = 1
+    THEN @streak_count := @streak_count + 1
+  ELSE
+    @streak_count := 1
+END AS streak_length
+
+
+
+@prev_user_id := user_id,
+@prev_streak_active := streak_active
+
+
+
+TOTAL CODE:
+
+
+
+-- 1) Initialize session variables
+SET @streak_count := 0;
+SET @prev_user_id := NULL;
+SET @prev_streak_active := NULL;
+
+-- 2) Create the table using an ordered derived table + vars init
+CREATE TEMPORARY TABLE streaks_new AS
+SELECT
+  t.streak_id,
+  t.user_id,
+  t.streak_created,
+  t.streak_active,
+  t.streak_frozen,
+  -- running streak counter
+  @streak_count := IF(
+      t.user_id = @prev_user_id
+      AND t.streak_active = 1
+      AND @prev_streak_active = 1,
+      @streak_count + 1,
+      1
+  ) AS streak_length
+FROM (
+  SELECT
+    streak_id, user_id, streak_created, streak_active, streak_frozen
+  FROM user_streaks_sql
+  ORDER BY user_id, streak_created
+) AS t
+JOIN (SELECT @streak_count := 0,
+             @prev_user_id := NULL,
+             @prev_streak_active := NULL) AS vars
+-- update “memory” variables AFTER computing streak_length
+-- (wrap in an outer SELECT if you don’t want helper columns)
+;
+
+-- If you want to be extra strict and avoid exposing helper assigns,
+-- use this wrapped version instead:
+DROP TEMPORARY TABLE IF EXISTS streaks_new;
+CREATE TEMPORARY TABLE streaks_new AS
+SELECT
+  streak_id, user_id, streak_created, streak_active, streak_frozen, streak_length
+FROM (
+  SELECT
+    t.*,
+    @streak_count := IF(
+        t.user_id = @prev_user_id
+        AND t.streak_active = 1
+        AND @prev_streak_active = 1,
+        @streak_count + 1,
+        1
+    ) AS streak_length,
+    @prev_user_id := t.user_id         AS _puid,
+    @prev_streak_active := t.streak_active AS _pact
+  FROM (
+    SELECT streak_id, user_id, streak_created, streak_active, streak_frozen
+    FROM user_streaks_sql
+    ORDER BY user_id, streak_created
+  ) AS t
+  JOIN (SELECT @streak_count := 0,
+               @prev_user_id := NULL,
+               @prev_streak_active := NULL) AS vars
+) AS x;
+
+
+
+
+
+SELECT 
+    user_id,
+    MAX(streak_length) AS max_streak_length
+FROM 
+    streaks_new
+GROUP BY 
+    user_id
+HAVING 
+    max_streak_length >= 30
+ORDER BY 
+    max_streak_length DESC
+LIMIT 10;
